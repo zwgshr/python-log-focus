@@ -10,7 +10,7 @@
   <a href="https://github.com/zwgshr/python-log-focus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License" /></a>
 </p>
 
-一款专为 Python 开发者打造的 VS Code 扩展。智能识别代码中的 `logger.info(...)`、`logging`、`loguru`、`self.logger`、`structlog` 等日志调用，提供**视觉淡化 (Dim)**、**内联遮罩 (Mask)** 与**跨行折叠 (Fold)** 功能，消除日志视觉噪音，让你专注于核心业务逻辑。
+一款专为 Python 开发者打造的 VS Code 扩展。智能识别代码中的 `logger.info(...)`、`logging`、`loguru`、`self.logger`、`structlog` 等日志调用，提供**视觉淡化 (Dim)**、**内联遮罩 (Mask)**、**隐藏日志 (Hide)** 与**跨行折叠 (Fold)** 功能，消除日志视觉噪音，让你专注于核心业务逻辑。
 
 ---
 
@@ -32,11 +32,18 @@
   * **胶囊底色 (`maskShowBackground`)**：默认纯净无底色，亦可开启微透气泡。
 * **跨行代码自动折叠 (`multilineFolding`)**：进入 Mask 模式时自动为跨多行日志执行折叠，退出时自动展开。
 
-### 3. 光标焦点智能唤醒 (Smart Reveal on Cursor)
-* 当光标移动到某条日志所在行进行编辑或查看时，该行日志**立即恢复 100% 完整高亮原代码**。
-* 光标移开后，自动无缝恢复淡化或遮罩。
+### 3. 隐藏日志 (Hide Logs)
+* **无占位极净隐藏**：隐藏日志调用文本，不显示任何占位徽章。
+* **安全挂靠折叠消除空行**：开启 `hideFoldLines`（默认 `true`）时，自动合并连续的独占日志行并挂靠到上一行折叠以消除空行。
+* **保护原生代码结构**：遇到文件首行、空行或 `def` / `class` / `if` / `for` 等以 `:` 结尾的代码结构头时自动跳过挂靠（多行日志改为自身折叠，单行日志仅隐藏文字），避免与 VS Code/Pylance 原生缩进折叠冲突。
+* **保留行内代码与尾随注释**：含同行代码或尾随 `# comment` 的日志仅隐藏调用本身，绝不误吞业务代码或注释。
+* **精准状态恢复**：切出 `hide` 模式时仅展开由扩展自动折起的行，不影响用户手动折叠的函数或类。
 
-### 4. 极致精准与现代生态兼容
+### 4. 光标焦点智能唤醒 (Smart Reveal on Cursor)
+* 当光标移动到某条日志所在行进行编辑或查看时，该行日志**立即恢复 100% 完整高亮原代码**。
+* 光标移开后，自动无缝恢复淡化、遮罩或未折叠的隐藏状态。
+
+### 5. 极致精准与现代生态兼容
 * **零依赖原生扫描器**：无需庞大的 Tree-sitter 原生二进制或 wasm，轻量极速。
 * **现代 Python 3.14+ 深度适配**：原生支持 Python 3.14 (PEP 750) 模板字符串 `t"..."`、`tr"..."`，兼容 PEP 701 自由嵌套 f-string。
 * **Loguru 全生态支持**：全面覆盖 Loguru 独有的 `success`、`trace` 核心级别，并原生支持 `.bind(...)`、`.opt(...)` 链式修饰调用。
@@ -49,7 +56,7 @@
 
 | 动作 | 快捷键 / 入口 | 说明 |
 | :--- | :--- | :--- |
-| **轮换模式** | `Alt + L` (Mac: `⌥L`) | 在 `淡化 (Dim) -> 遮罩 (Mask) -> 关闭 (Off)` 间快速循环 |
+| **轮换模式** | `Alt + L` (Mac: `⌥L`) | 在 `淡化 (Dim) -> 遮罩 (Mask) -> 隐藏 (Hide) -> 关闭 (Off)` 间快速循环 |
 | **切换模式** | 点击右下角状态栏 `$(eye) Log: Dim` | 弹出模式选择面板 (QuickPick) |
 | **命令面板** | `Cmd/Ctrl + Shift + P` | 搜索 `Python Log` 执行对应命令 |
 | **折叠所有多行日志** | `Python Log: Fold All Multiline Logs` | 一键折叠当前文件所有跨行日志 |
@@ -59,16 +66,19 @@
 
 ## ⚙️ 精简配置项 (Settings)
 
-在 VS Code 的 `settings.json` 中可进行深度定制（已全面重构为 11 个正交配置项）：
+在 VS Code 的 `settings.json` 中可进行深度定制：
 
 ```jsonc
 {
   // ── 1. 显示模式 ──
-  // 显示模式: "dim" (视觉淡化) | "mask" (内联遮罩) | "off" (关闭)
+  // 显示模式: "dim" (视觉淡化) | "mask" (内联遮罩) | "hide" (隐藏日志) | "off" (关闭)
   "pythonLogFocus.mode": "dim",
 
   // 光标所在行自动临时恢复 100% 完整正常显示 (默认 true)
   "pythonLogFocus.unfoldOnCursor": true,
+
+  // hide 模式下是否通过挂靠上一行折叠独占日志行以消除空行 (默认 true)
+  "pythonLogFocus.hideFoldLines": true,
 
   // ── 2. 全局通用视觉外观 (同时作用于 Dim 与 Mask) ──
   // 日志半透明不透明度 (0.05 ~ 0.95，越小越淡，默认 0.35)

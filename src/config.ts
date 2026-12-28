@@ -11,6 +11,7 @@ export function getPluginConfig(): PluginConfig {
     color: config.get<string>('color', ''),
     italic: config.get<boolean>('italic', false),
     unfoldOnCursor: config.get<boolean>('unfoldOnCursor', true),
+    hideFoldLines: config.get<boolean>('hideFoldLines', true),
     maskStyle: config.get<MaskStyle>('maskStyle', 'badge'),
     maskIcon: config.get<string>('maskIcon', 'emoji'),
     maskCustomIcon: config.get<string>('maskCustomIcon', ''),

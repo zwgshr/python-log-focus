@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { LogCallItem, PluginConfig } from './types';
 import { parsePythonLogs } from './parser';
 import { ADAPTIVE_THEMES, DEFAULT_MASK_ICON } from './constants';
+import { computeHideFoldingRanges, HideFoldingSpan } from './hide';
 
 function resolveMaskIcon(level: string, config: PluginConfig): string {
   const iconSetting = (config.maskIcon || DEFAULT_MASK_ICON).trim();
@@ -35,8 +36,12 @@ function formatMaskBadgeText(
 export class LogDecorator {
   private dimDecorationType: vscode.TextEditorDecorationType | null = null;
   private maskDecorationType: vscode.TextEditorDecorationType | null = null;
+  private hideDecorationType: vscode.TextEditorDecorationType | null = null;
   private config: PluginConfig;
-  private cachedItemsMap = new WeakMap<vscode.TextDocument, { version: number; items: LogCallItem[] }>();
+  private cachedItemsMap = new WeakMap<
+    vscode.TextDocument,
+    { version: number; items: LogCallItem[]; hideSpans?: HideFoldingSpan[] }
+  >();
 
   constructor(config: PluginConfig) {
     this.config = config;
@@ -89,6 +94,11 @@ export class LogDecorator {
     this.maskDecorationType = vscode.window.createTextEditorDecorationType({
       textDecoration: 'none; display: none;'
     });
+
+    // 3. Hide decoration type (hides log call text with no placeholder)
+    this.hideDecorationType = vscode.window.createTextEditorDecorationType({
+      textDecoration: 'none; display: none;'
+    });
   }
 
   public getLogItems(document: vscode.TextDocument): LogCallItem[] {
@@ -103,12 +113,82 @@ export class LogDecorator {
     return items;
   }
 
+  public getHideFoldingSpans(document: vscode.TextDocument): HideFoldingSpan[] {
+    const items = this.getLogItems(document);
+    const cached = this.cachedItemsMap.get(document);
+    if (cached && cached.version === document.version && cached.hideSpans) {
+      return cached.hideSpans;
+    }
+
+    const hideSpans = computeHideFoldingRanges(document.getText(), items);
+    this.cachedItemsMap.set(document, { version: document.version, items, hideSpans });
+    return hideSpans;
+  }
+
+  public getFoldingRanges(document: vscode.TextDocument): vscode.FoldingRange[] {
+    const ranges: vscode.FoldingRange[] = [];
+
+    if (this.config.mode === 'hide' && this.config.hideFoldLines) {
+      const hideSpans = this.getHideFoldingSpans(document);
+      const occupiedStarts = new Set<number>();
+
+      for (const span of hideSpans) {
+        if (span.endLine > span.startLine) {
+          ranges.push(new vscode.FoldingRange(span.startLine, span.endLine, vscode.FoldingRangeKind.Region));
+          occupiedStarts.add(span.startLine);
+        }
+      }
+
+      if (this.config.multilineFolding) {
+        const items = this.getLogItems(document);
+        for (const item of items) {
+          if (item.isMultiline && item.endLine > item.startLine && !occupiedStarts.has(item.startLine)) {
+            const overlapsHide = hideSpans.some(
+              span => item.startLine >= span.startLine && item.startLine <= span.endLine
+            );
+            if (!overlapsHide) {
+              ranges.push(new vscode.FoldingRange(item.startLine, item.endLine, vscode.FoldingRangeKind.Region));
+            }
+          }
+        }
+      }
+
+      return ranges;
+    }
+
+    if (!this.config.multilineFolding) {
+      return ranges;
+    }
+
+    const items = this.getLogItems(document);
+    for (const item of items) {
+      if (item.isMultiline && item.endLine > item.startLine) {
+        ranges.push(new vscode.FoldingRange(item.startLine, item.endLine, vscode.FoldingRangeKind.Region));
+      }
+    }
+    return ranges;
+  }
+
+  public getAutoFoldStartLines(document: vscode.TextDocument): number[] {
+    if (this.config.mode === 'hide' && this.config.hideFoldLines) {
+      return this.getHideFoldingSpans(document).map(span => span.startLine);
+    }
+
+    if (this.config.mode === 'mask' && this.config.multilineFolding) {
+      return this.getLogItems(document)
+        .filter(it => it.isMultiline)
+        .map(it => it.startLine);
+    }
+
+    return [];
+  }
+
   public updateEditor(editor: vscode.TextEditor): void {
     if (!editor || editor.document.languageId !== 'python') {
       return;
     }
 
-    if (!this.dimDecorationType || !this.maskDecorationType) {
+    if (!this.dimDecorationType || !this.maskDecorationType || !this.hideDecorationType) {
       this.rebuildDecorationTypes();
     }
 
@@ -118,6 +198,7 @@ export class LogDecorator {
     if (mode === 'off') {
       if (this.dimDecorationType) editor.setDecorations(this.dimDecorationType, []);
       if (this.maskDecorationType) editor.setDecorations(this.maskDecorationType, []);
+      if (this.hideDecorationType) editor.setDecorations(this.hideDecorationType, []);
       return;
     }
 
@@ -135,8 +216,9 @@ export class LogDecorator {
     }
 
     if (mode === 'dim') {
-      // Clear mask decorations
+      // Clear mask and hide decorations
       if (this.maskDecorationType) editor.setDecorations(this.maskDecorationType, []);
+      if (this.hideDecorationType) editor.setDecorations(this.hideDecorationType, []);
 
       const dimRanges: vscode.Range[] = [];
       for (const item of items) {
@@ -153,7 +235,25 @@ export class LogDecorator {
       if (this.dimDecorationType) {
         editor.setDecorations(this.dimDecorationType, dimRanges);
       }
+    } else if (mode === 'hide') {
+      if (this.dimDecorationType) editor.setDecorations(this.dimDecorationType, []);
+      if (this.maskDecorationType) editor.setDecorations(this.maskDecorationType, []);
+
+      const hideRanges: vscode.Range[] = [];
+      for (const item of items) {
+        if (this.isItemActive(item, activeLines)) {
+          continue;
+        }
+        const startPos = document.positionAt(item.startOffset);
+        const endPos = document.positionAt(item.endOffset);
+        hideRanges.push(new vscode.Range(startPos, endPos));
+      }
+
+      if (this.hideDecorationType) {
+        editor.setDecorations(this.hideDecorationType, hideRanges);
+      }
     } else if (mode === 'mask') {
+      if (this.hideDecorationType) editor.setDecorations(this.hideDecorationType, []);
       const dimRanges: vscode.Range[] = [];
       const maskOptions: vscode.DecorationOptions[] = [];
       const maskStyle = this.config.maskStyle;
@@ -265,6 +365,10 @@ export class LogDecorator {
     if (this.maskDecorationType) {
       this.maskDecorationType.dispose();
       this.maskDecorationType = null;
+    }
+    if (this.hideDecorationType) {
+      this.hideDecorationType.dispose();
+      this.hideDecorationType = null;
     }
   }
 

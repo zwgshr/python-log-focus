@@ -1,4 +1,4 @@
-export type DimmerMode = 'dim' | 'mask' | 'off';
+export type DimmerMode = 'dim' | 'mask' | 'hide' | 'off';
 
 export type MaskStyle = 'badge' | 'compact';
 
@@ -10,6 +10,7 @@ export interface PluginConfig {
   color: string;
   italic: boolean;
   unfoldOnCursor: boolean;
+  hideFoldLines: boolean;
   maskStyle: MaskStyle;
   maskIcon: BuiltinMaskIcon | string;
   maskCustomIcon: string;
